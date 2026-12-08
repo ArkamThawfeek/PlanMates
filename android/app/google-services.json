@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "831258703355",
+    "project_id": "planmates-a48ae",
+    "storage_bucket": "planmates-a48ae.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:831258703355:android:ab15278ee8b8cfb24ec75e",
+        "android_client_info": {
+          "package_name": "com.arkam.planmates"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCDMKLMFI6g1SCAqcIcEGX1qHLK4rjQzPs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

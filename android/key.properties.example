@@ -1,0 +1,7 @@
+# Copy this file to android/key.properties and fill in your own values.
+# key.properties and your .jks file are private: never share or upload them.
+# See FIREBASE_SETUP.md, Step 15.
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=upload
+storeFile=C:/keys/planmates-upload-keystore.jks

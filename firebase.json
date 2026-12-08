@@ -1,0 +1,1 @@
+{"firestore":{"rules":"firestore.rules"},"flutter":{"platforms":{"android":{"default":{"projectId":"planmates-a48ae","appId":"1:831258703355:android:ab15278ee8b8cfb24ec75e","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"planmates-a48ae","configurations":{"android":"1:831258703355:android:ab15278ee8b8cfb24ec75e"}}}}}}
