@@ -1,0 +1,210 @@
+rules_version = '2';
+
+// PlanMates – Cloud Firestore security rules
+//
+// Collections
+//   users/{uid}     – a user's profile (name, email, createdAt)
+//   plans/{planId}  – a group plan with its members, votes and ideas
+//
+// Roles on a plan
+//   host       – the creator (hostId). Full control except hostId,
+//                inviteCode and createdAt, which never change.
+//   member     – uid is in memberIds. May vote for themselves, add / vote on
+//                ideas, update their own name, or leave.
+//   signed-in  – anyone logged in. May read a plan by id, list public plans,
+//                look up a plan by invite code (one result) and join it.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Helpers ----------
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    // Keys of the top-level fields changed by this update.
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // ---------- Users ----------
+
+    match /users/{userId} {
+      allow read: if signedIn() && userId == uid();
+
+      allow create: if signedIn() && userId == uid()
+        && request.resource.data.keys().hasOnly(['name', 'email', 'createdAt'])
+        && validName(request.resource.data.name)
+        && request.resource.data.email == request.auth.token.email;
+
+      // Only the name can be edited later.
+      allow update: if signedIn() && userId == uid()
+        && changed().hasOnly(['name'])
+        && validName(request.resource.data.name);
+
+      allow delete: if false;
+
+      function validName(n) {
+        return n is string && n.size() >= 2 && n.size() <= 40;
+      }
+    }
+
+    // ---------- Plans ----------
+
+    match /plans/{planId} {
+
+      function isHost() {
+        return resource.data.hostId == uid();
+      }
+
+      function isMember() {
+        return uid() in resource.data.memberIds;
+      }
+
+      // Field checks shared by create and host edits.
+      function validPlan(d) {
+        return d.title is string && d.title.size() >= 3 && d.title.size() <= 50
+          && d.category in ['movies', 'food', 'sports', 'travel', 'outdoor', 'other']
+          && d.description is string && d.description.size() <= 300
+          && d.location is string && d.location.size() >= 1 && d.location.size() <= 80
+          && d.budget is number && d.budget >= 0 && d.budget <= 1000000
+          && d.maxParticipants is int
+          && d.maxParticipants >= 2 && d.maxParticipants <= 50
+          && d.maxParticipants >= d.memberIds.size()
+          && d.status in ['voting', 'confirmed', 'completed', 'cancelled']
+          && d.dateTime is timestamp
+          && d.candidateDates is list && d.candidateDates.size() <= 3
+          && (d.votingDeadline == null || d.votingDeadline is timestamp)
+          && d.votingClosed is bool
+          && d.isPublic is bool
+          && d.updatedAt is timestamp
+          // Optional cover image asset key (e.g. 'movies_2').
+          && (!('coverImage' in d) || (d.coverImage is string && d.coverImage.size() <= 40));
+      }
+
+      // -- Read --
+      // get: any signed-in user may open a plan by its (unguessable) id. Needed
+      //      for the join transaction and for public plans opened from Explore.
+      allow get: if signedIn();
+
+      // list: only queries that are limited to
+      //   * plans I belong to   (where memberIds array-contains my uid)
+      //   * public plans        (where isPublic == true, used by Explore)
+      //   * one plan by code    (where inviteCode == CODE, limit 1)
+      allow list: if signedIn() && (
+        uid() in resource.data.memberIds
+        || resource.data.isPublic == true
+        || request.query.limit <= 1
+      );
+
+      // -- Create --
+      // The creator becomes host and the only member; voting starts empty.
+      allow create: if signedIn()
+        && validPlan(request.resource.data)
+        && request.resource.data.hostId == uid()
+        && request.resource.data.memberIds == [uid()]
+        && request.resource.data.members.keys().hasOnly([uid()])
+        && request.resource.data.inviteCode is string
+        && request.resource.data.inviteCode.matches('^[A-Z0-9]{6}$')
+        && request.resource.data.dateVotes.size() == 0
+        && request.resource.data.createdAt is timestamp;
+
+      // -- Update --
+      allow update: if signedIn() && (hostUpdate() || memberUpdate() || joinUpdate());
+
+      // Host: anything except who owns it, its code and when it was made.
+      function hostUpdate() {
+        return isHost()
+          && !changed().hasAny(['hostId', 'inviteCode', 'createdAt'])
+          && validPlan(request.resource.data);
+      }
+
+      // Member (not host): one of the actions below, nothing else.
+      function memberUpdate() {
+        return isMember() && !isHost()
+          && (castVote() || editIdeas() || renameSelf() || inviteByEmail() || leave());
+      }
+
+      // Vote / change vote for a date: only my own entry in dateVotes.
+      function castVote() {
+        return changed().hasOnly(['dateVotes', 'lastActivity', 'lastActivityAt'])
+          && request.resource.data.dateVotes
+               .diff(resource.data.get('dateVotes', {}))
+               .affectedKeys().hasOnly([uid()]);
+      }
+
+      // Add one idea or toggle my vote on one idea.
+      function editIdeas() {
+        return changed().hasOnly(['ideas', 'lastActivity', 'lastActivityAt'])
+          && request.resource.data.ideas
+               .diff(resource.data.get('ideas', {}))
+               .affectedKeys().size() == 1;
+      }
+
+      // Profile name change copied into the plan.
+      function renameSelf() {
+        return changed().hasOnly(['members'])
+          && request.resource.data.members.diff(resource.data.members)
+               .affectedKeys().hasOnly([uid()]);
+      }
+
+      // Invite a friend by email: may only add emails, never remove them.
+      function inviteByEmail() {
+        return changed().hasOnly(['pendingInvites'])
+          && request.resource.data.pendingInvites.toSet()
+               .hasAll(resource.data.get('pendingInvites', []).toSet());
+      }
+
+      // Leave: remove only myself (and my votes); ideas may lose my votes.
+      function leave() {
+        return changed().hasOnly(
+            ['members', 'memberIds', 'dateVotes', 'ideas', 'lastActivity', 'lastActivityAt'])
+          && request.resource.data.members.diff(resource.data.members)
+               .removedKeys() == [uid()].toSet()
+          && request.resource.data.members.diff(resource.data.members)
+               .addedKeys().size() == 0
+          && request.resource.data.memberIds.toSet()
+               == resource.data.memberIds.toSet().difference([uid()].toSet())
+          && request.resource.data.get('dateVotes', {})
+               .diff(resource.data.get('dateVotes', {}))
+               .affectedKeys().hasOnly([uid()])
+          && request.resource.data.get('ideas', {}).keys().toSet()
+               == resource.data.get('ideas', {}).keys().toSet();
+      }
+
+      // Join (by code or from Explore): a non-member adds only themselves,
+      // while the plan is active and not full.
+      function joinUpdate() {
+        return !isMember()
+          && resource.data.status in ['voting', 'confirmed']
+          && changed().hasOnly(
+               ['members', 'memberIds', 'pendingInvites', 'lastActivity', 'lastActivityAt'])
+          && request.resource.data.members.diff(resource.data.members)
+               .addedKeys() == [uid()].toSet()
+          && request.resource.data.members.diff(resource.data.members)
+               .removedKeys().size() == 0
+          && request.resource.data.members.diff(resource.data.members)
+               .changedKeys().size() == 0
+          && request.resource.data.memberIds.toSet()
+               == resource.data.memberIds.toSet().union([uid()].toSet())
+          && request.resource.data.memberIds.size() <= resource.data.maxParticipants
+          // A joining user may only clear their own pending invite.
+          && request.resource.data.get('pendingInvites', []).toSet()
+               .difference(resource.data.get('pendingInvites', []).toSet()).size() == 0;
+      }
+
+      // -- Delete --
+      allow delete: if signedIn() && isHost();
+    }
+
+    // Everything else is closed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
