@@ -4,7 +4,6 @@ PlanMates is an Android app, built with Flutter, for planning outings with frien
 Users create plans, invite friends with a code, vote on dates, share ideas
 and see recent activity.
 
-* **Package name:** `com.arkam.planmates`
 * **Backend:** Firebase Authentication (Email/Password) and Cloud Firestore
 * **State management:** Riverpod · **Navigation:** go_router ·
   **Offline cache:** Hive
